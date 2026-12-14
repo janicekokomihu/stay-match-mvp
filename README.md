@@ -9,7 +9,19 @@
 - 房源詳情、收藏、送出詢問
 - 旅居者偏好檔案
 - 業者後台：新增／編輯／刪除房源，回覆詢問並更新狀態
-- 右上角切換「旅居者／旅宿業者」身分（模擬登入）
+- 登入／註冊、詢問對話視窗（旅居者與業者來回傳訊息）
+- 示範模式：右上角切換「旅居者／旅宿業者」身分
+
+## 啟用 Supabase 後端（登入 + 即時對話）
+不設定也能跑（示範模式，資料只在瀏覽器）。要接後端：
+1. 到 [supabase.com](https://supabase.com) 建立專案。
+2. 後台 → SQL Editor，貼上 `supabase/schema.sql` 全部內容並執行（建表 + 權限規則 RLS）。
+3. 後台 → Project Settings → API，複製 **Project URL** 與 **anon public key**，填進 `js/config.js`。
+   - ⚠️ 只能用 anon key。**service_role key 絕對不要放進這個專案**，它能繞過所有權限。
+4. （測試時方便）Authentication → Providers → Email，可暫時關閉「Confirm email」，註冊後就能直接登入。
+5. Authentication → URL Configuration，把 Site URL 設成你的 GitHub Pages 網址。
+
+目前限制：房源仍是前端假資料，尚未綁定真實業者帳號，所以「業者」身分的帳號能看到所有詢問（見 `schema.sql` 註解）。下一步應把房源也搬進資料庫。
 
 ## 本機預覽
 ```bash
@@ -28,7 +40,9 @@ python3 -m http.server 8000
 index.html      版面骨架
 styles.css      樣式（手機優先）
 js/data.js      假資料與選項
-js/store.js     資料存取層（之後換 Supabase/Firebase 只改這裡）
+js/store.js     資料存取層（Supabase 或 localStorage）
+js/config.js    Supabase 連線設定（留空 = 示範模式）
+supabase/schema.sql  資料表與 RLS 權限
 js/match.js     媒合度計分
 js/app.js       路由與畫面
 ```

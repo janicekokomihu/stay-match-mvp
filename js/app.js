@@ -1,5 +1,5 @@
 import { CITIES, ROOM_TYPES, AMENITIES, ICONS } from './data.js';
-import { store } from './store.js';
+import { store, remote } from './store.js';
 import { matchScore } from './match.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -121,7 +121,8 @@ const views = {
         ${isTraveler ? `<p class="bigscore">媒合度 <b>${m.score}%</b></p>
         <p class="reasons">${m.reasons.map(r => `<span>✓ ${esc(r)}</span>`).join('')}</p>
         <button class="btn ghost full" data-fav="${l.id}">${store.isFav(l.id) ? '♥ 已收藏' : '♡ 收藏'}</button>
-        <form id="inquiryForm" class="stack">
+        ${store.user ? '' : `<p class="meta"><a href="#/login">登入</a>後才能詢問房東。</p>`}
+        <form id="inquiryForm" class="stack" ${store.user ? '' : 'hidden'}>
           <h2>詢問房東</h2>
           <label>入住日期<input type="date" name="checkin" required min="${new Date().toISOString().slice(0, 10)}"></label>
           <label>預計住幾天<input type="number" name="days" min="${l.minStay}" value="${Math.max(l.minStay, store.profile.stay || 30)}" required></label>
@@ -165,13 +166,51 @@ const views = {
     ${list.map(q => { const l = store.listing(q.listingId); return `<article class="inq">
       <div class="row between"><a href="#/listing/${q.listingId}"><b>${esc(l?.title || '已下架房源')}</b></a><span class="status s-${q.status}">${STATUS[q.status]}</span></div>
       <p class="meta">${esc(q.from)}・入住 ${esc(q.checkin)}・${q.days} 天・${q.guests} 人</p>
-      <p>${esc(q.message) || '<span class="muted">（沒有留言）</span>'}</p>
-      ${q.reply ? `<p class="reply">房東回覆：${esc(q.reply)}</p>` : ''}
-      ${host ? `<form class="replyForm row flexwrap" data-id="${q.id}">
-        <input name="reply" placeholder="回覆旅居者" value="${esc(q.reply)}" maxlength="300">
-        <select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${q.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-        <button class="btn primary">更新</button></form>` : ''}
+      <p class="muted">${store.thread(q).length} 則訊息</p>
+      <a class="btn primary" href="#/chat/${q.id}">💬 開啟對話</a>
     </article>`; }).join('') || `<p class="empty">${host ? '目前還沒有詢問。' : '還沒送出詢問。<a href="#/listings">去找房源</a>'}</p>`}`;
+  },
+
+  login() {
+    if (store.user) return `<h1>已登入</h1><p>${esc(store.user.name)}（${esc(store.user.email)}）</p><a class="btn primary" href="#/listings">去逛逛</a>`;
+    return `<h1>登入</h1>
+    <form id="loginForm" class="stack card-form">
+      ${remote
+        ? `<p class="meta">已啟用後端登入。第一次來請填姓名並選身分後按「註冊」；已有帳號只需 Email 與密碼。</p>`
+        : `<p class="meta">示範版登入：不需密碼，資料只存在這台瀏覽器。請勿填入真實敏感資料。</p>`}
+      <label>Email<input type="email" name="email" required autocomplete="email"></label>
+      ${remote ? `<label>密碼（至少 6 碼）<input type="password" name="password" required minlength="6" autocomplete="current-password"></label>` : ''}
+      <label>姓名${remote ? '（註冊時填）' : ''}<input name="name" ${remote ? '' : 'required'} maxlength="20" autocomplete="name"></label>
+      <label>我是${remote ? '（註冊時決定，之後不能自己改）' : ''}<select name="role"><option value="traveler">旅居者</option><option value="host">旅宿業者</option></select></label>
+      ${remote
+        ? `<div class="row"><button class="btn primary" value="login">登入</button><button class="btn ghost" value="signup" formnovalidate>註冊</button></div>`
+        : `<button class="btn primary" value="login">登入 / 建立帳號</button>`}
+    </form>`;
+  },
+
+  chat(id) {
+    const q = store.inquiry(id);
+    if (!q) return `<p class="empty">找不到這則對話。<a href="#/inquiries">回詢問列表</a></p>`;
+    const l = store.listing(q.listingId);
+    const me = store.role, host = me === 'host';
+    const t = d => new Date(d).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const msgs = store.thread(q);
+    return `<a href="#/inquiries" class="back">← 回詢問列表</a>
+    <div class="chat">
+      <div class="chat-head row between flexwrap">
+        <div><b>${esc(l?.title || '已下架房源')}</b><p class="meta">${esc(q.from)}・入住 ${esc(q.checkin)}・${q.days} 天・${q.guests} 人</p></div>
+        ${host ? `<select id="statusSwitch" data-id="${q.id}" aria-label="詢問狀態">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${q.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+          : `<span class="status s-${q.status}">${STATUS[q.status]}</span>`}
+      </div>
+      <div class="chat-log" id="chatLog" aria-live="polite">
+        ${msgs.map(m => `<div class="bubble ${m.from === me ? 'mine' : 'theirs'}"><span class="who">${m.from === 'host' ? '房東' : esc(q.from)}</span>${esc(m.text)}<time>${t(m.at)}</time></div>`).join('') || '<p class="empty">還沒有訊息，先打聲招呼吧。</p>'}
+      </div>
+      <form id="chatForm" class="chat-form row" data-id="${q.id}">
+        <input name="text" placeholder="輸入訊息…" maxlength="500" required autocomplete="off">
+        <button class="btn primary">送出</button>
+      </form>
+      <p class="meta">目前身分：${host ? '業者' : '旅居者'}（可用右上角切換身分，模擬對方回覆）</p>
+    </div>`;
   },
 
   host() {
@@ -210,16 +249,21 @@ const views = {
 };
 
 /* ---------- 路由 ---------- */
-function route() {
+const PROTECTED = ['inquiries', 'chat', 'favorites', 'profile', 'host'];
+function route(quiet = false) {
   const [, page = '', a, b] = location.hash.split('/');
+  if (!store.user && PROTECTED.includes(page)) { toast('請先登入'); location.hash = '#/login'; return; }
+  if (remote && store.user && page === 'host' && store.role !== 'host') { toast('業者後台只開放業者帳號'); location.hash = '#/listings'; return; }
   let html;
   if (page === 'listing') html = views.listing(a);
+  else if (page === 'chat') html = views.chat(a);
   else if (page === 'host' && a === 'new') html = views.edit();
   else if (page === 'host' && a === 'edit') html = views.edit(b);
   else html = (views[page] || views.home)();
   app.innerHTML = html;
   document.querySelectorAll('.nav a').forEach(el => el.classList.toggle('active', el.getAttribute('href') === '#/' + page));
   renderNav();
+  if (quiet) return; // 即時更新時不要把畫面捲回頂端
   window.scrollTo(0, 0);
   app.focus({ preventScroll: true });
 }
@@ -230,6 +274,10 @@ function renderNav() {
     ? `<a href="#/listings">找房源</a><a href="#/favorites">收藏</a><a href="#/inquiries">我的詢問</a><a href="#/profile">我的偏好</a>`
     : `<a href="#/listings">所有房源</a><a href="#/host">業者後台</a><a href="#/inquiries">收到的詢問</a>`;
   $('#roleSwitch').value = store.role;
+  $('#roleSwitch').closest('label').hidden = !store.user || remote;
+  $('#authBox').innerHTML = store.user
+    ? `<span class="muted">👤 ${esc(store.user.name)}</span><button class="btn ghost sm" id="logoutBtn">登出</button>`
+    : `<a class="btn primary sm" href="#/login">登入</a>`;
 }
 
 /* ---------- 事件 ---------- */
@@ -239,7 +287,8 @@ const formData = (f, multi = []) => {
   return o;
 };
 
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
+  if (e.target.id === 'logoutBtn') { await store.logout(); toast('已登出'); location.hash = '#/'; route(); return; }
   const fav = e.target.closest('[data-fav]');
   if (fav) { e.preventDefault(); store.toggleFav(fav.dataset.fav); toast(store.isFav(fav.dataset.fav) ? '已加入收藏' : '已取消收藏'); route(); return; }
   const del = e.target.closest('[data-del]');
@@ -248,35 +297,64 @@ document.addEventListener('click', e => {
   if (entry) store.setRole(entry.dataset.role);
 });
 
-document.addEventListener('change', e => {
+document.addEventListener('change', async e => {
+  if (e.target.id === 'statusSwitch') { await run(() => store.updateInquiry(e.target.dataset.id, { status: e.target.value })); toast('狀態已更新'); return; }
   if (e.target.id === 'hostSwitch') { store.setHostId(e.target.value); route(); return; }
   if (e.target.closest('#filterForm')) { filters = { ...filters, ...formData($('#filterForm'), ['amen']) }; route(); }
 });
 
-document.addEventListener('submit', e => {
+// 後端呼叫可能失敗（網路、權限），統一在這裡顯示錯誤，而不是讓畫面沒反應
+async function run(fn) {
+  try { return await fn(); } catch (err) { console.error(err); toast('發生錯誤：' + (err.message || '請稍後再試')); throw err; }
+}
+
+document.addEventListener('submit', async e => {
   const f = e.target; e.preventDefault();
-  if (f.id === 'heroSearch') { filters = { ...filters, ...formData(f) }; location.hash = '#/listings'; }
+  if (f.id === 'loginForm') {
+    const o = formData(f); const signup = e.submitter?.value === 'signup';
+    const info = { name: o.name.trim(), email: o.email.trim(), password: o.password, role: o.role };
+    if (signup && !info.name) { toast('註冊請填姓名'); return; }
+    const r = await run(() => signup ? store.signup(info) : store.login(info)).catch(() => null);
+    if (!r) return;
+    if (r.needsConfirm) { toast('註冊成功！請到信箱點確認連結後再登入'); return; }
+    toast(signup ? '註冊成功' : '登入成功'); location.hash = store.role === 'host' ? '#/host' : '#/listings'; route();
+  } else if (f.id === 'heroSearch') { filters = { ...filters, ...formData(f) }; location.hash = '#/listings'; }
   else if (f.id === 'profileForm') {
     const o = formData(f, ['musts']);
     store.saveProfile({ ...o, budget: +o.budget, stay: +o.stay, minSpeed: +o.minSpeed || 0 });
     store.setRole('traveler'); filters.sort = 'match'; toast('偏好已儲存'); location.hash = '#/listings';
   } else if (f.id === 'inquiryForm') {
     const o = formData(f); const id = location.hash.split('/')[2];
-    store.addInquiry({ ...o, days: +o.days, guests: +o.guests, listingId: id, from: store.profile.name || '旅居者' });
+    try {
+      await run(() => store.addInquiry({ ...o, days: +o.days, guests: +o.guests, listingId: id, from: store.profile.name || store.user?.name || '旅居者' }));
+    } catch { return; }
     toast('詢問已送出！'); location.hash = '#/inquiries';
   } else if (f.id === 'listingForm') {
     const o = formData(f, ['amenities']); const id = f.dataset.id;
     const base = id ? store.listing(id) : {};
     store.upsertListing({ ...base, ...o, monthly: +o.monthly, weekly: o.weekly ? +o.weekly : '', minStay: +o.minStay, speed: +o.speed });
     toast(id ? '已儲存' : '已刊登'); location.hash = '#/host';
-  } else if (f.classList.contains('replyForm')) {
-    const o = formData(f);
-    store.updateInquiry(f.dataset.id, { reply: o.reply, status: o.reply && o.status === 'pending' ? 'replied' : o.status });
-    toast('已更新'); route();
+  } else if (f.id === 'chatForm') {
+    const text = new FormData(f).get('text').trim();
+    if (!text) return;
+    f.querySelector('button').disabled = true;
+    await run(() => store.addMessage(f.dataset.id, store.role, text)).catch(() => null);
+    route();
+    const log = $('#chatLog'); log.scrollTop = log.scrollHeight; $('#chatForm input').focus();
   }
 });
 
 $('#roleSwitch').addEventListener('change', e => { store.setRole(e.target.value); location.hash = e.target.value === 'host' ? '#/host' : '#/listings'; route(); });
 $('#resetDemo').addEventListener('click', () => { if (confirm('清除所有示範資料並重來？')) { store.reset(); location.hash = '#/'; route(); } });
-window.addEventListener('hashchange', route);
-route();
+window.addEventListener('hashchange', () => route());
+
+// 後端有新資料時重繪對話／詢問頁，並保留使用者正在輸入、尚未送出的字
+function onRemoteChange() {
+  const page = location.hash.split('/')[1];
+  if (!['chat', 'inquiries', 'host'].includes(page)) { renderNav(); return; }
+  const draft = $('#chatForm input')?.value;
+  route(true);
+  if (draft) { const i = $('#chatForm input'); i.value = draft; i.focus(); }
+  const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight;
+}
+store.init(onRemoteChange).catch(err => { console.error(err); toast('連線後端失敗'); }).finally(() => route());
